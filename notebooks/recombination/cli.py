@@ -152,7 +152,7 @@ def process(output_path, path_to_library, start_subpockets, max_depth):
             dummy_atoms = [
                 a
                 for a in fragment.GetAtoms()
-                if a.GetSymbol() == "*" and not a.GetProp("subpocket").startswith("X")
+                if ((a.GetSymbol() == "*") or (a.GetSymbol() == "R")) and not a.GetProp("subpocket").startswith("X")
             ]
             if not dummy_atoms:
                 continue
