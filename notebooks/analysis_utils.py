@@ -44,11 +44,12 @@ def top_fractions_per_cycle(df, sorted_affs, top_nums, n_cycles):
     counts_per_cycle = df["cycle"].value_counts()
     per_top = []
     for top in top_nums:
-        top_frag_ids = set(frag_ids for frag_ids, _ in sorted_affs[:top])
+        top_frag_ids = {frag_ids for frag_ids, _ in sorted_affs[:top]}
+        first_seen = (df[df["frag_ids"].isin(top_frag_ids)]
+                      .groupby("frag_ids")["cycle"].min())
         hits = [0] * (n_cycles + 1)
-        for _, row in df.iterrows():
-            if row.frag_ids in top_frag_ids:
-                hits[row.cycle] += 1
+        for cycle in first_seen:
+            hits[cycle] += 1
         # cycles without selected molecules count as 0 instead of raising
         per_top.append(
             [hit / counts_per_cycle.get(i, 0) if counts_per_cycle.get(i, 0) else 0.0
@@ -105,6 +106,36 @@ def add_fingerprints(df):
     mols = [Chem.MolFromSmiles(smi) for smi in df["SMILES"]]
     df["Fingerprints"] = [uru.mol2morgan_fp(mol) for mol in mols]
     return df
+
+
+def nearest_neighbour_similarity(df, skip_first_cycle=True, within_cycle=False):
+    """Tanimoto similarity of every selected molecule to its nearest neighbour.
+
+    One value per molecule rather than one per cycle, so the result is the raw material
+    for a histogram: how close the most similar other molecule of the same run is.
+    High values mean the run kept selecting variations on what it already had.
+
+    The neighbour is looked for among the other molecules of the same run, or only
+    within the same cycle with `within_cycle=True`. Cycle 0 is the shared starting set
+    rather than something a strategy chose, so it is left out of both the values and
+    the pool they are compared against.
+    """
+    if "Fingerprints" not in df.columns:
+        df = add_fingerprints(df)
+    if skip_first_cycle:
+        df = df[df["cycle"] > 0]
+
+    groups = [group for _, group in df.groupby("cycle")] if within_cycle else [df]
+    similarities = []
+    for group in groups:
+        fps = list(group["Fingerprints"])
+        if len(fps) < 2:
+            continue  # a lone molecule has no neighbour to be similar to
+        for i, fp in enumerate(fps):
+            sims = DataStructs.BulkTanimotoSimilarity(fp, fps)
+            sims[i] = -1.0  # a molecule is not its own nearest neighbour
+            similarities.append(max(sims))
+    return np.array(similarities)
 
 
 def count_total_fragments(affinities):
